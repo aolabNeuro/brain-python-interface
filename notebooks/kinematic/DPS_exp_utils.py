@@ -1,6 +1,7 @@
 '''
 Functions for the DPS experiment notebook (DPS_experiment.ipynb): 3D plotting of planes
-and targets, PCA plane fitting of reach endpoints, design of perturbation planes,
+and targets, tabulation of blind reaches from movement onset to offset, PCA plane fitting
+of reach endpoints, design of perturbation planes,
 conversion to BMI3D perturbation params, and post-block checks that the executed mapping
 matches the design. Holds only what the experiment notebook needs. Functions shared with
 the DPS analysis code are kept identical to their versions in
@@ -306,6 +307,178 @@ def _ang(a, b):
     a = np.asarray(a, float) / np.linalg.norm(a)
     b = np.asarray(b, float) / np.linalg.norm(b)
     return float(np.degrees(np.arccos(np.clip(abs(a @ b), 0.0, 1.0))))
+
+
+# ===========================================================================
+# Blind-reach tabulation: movement onset and offset
+# ===========================================================================
+
+def calc_reach_heading(hand_traj, hand_vel, resting_vel, std_multiplier=4.0, reaction_delay=0.15, samplerate=1000):
+    '''
+    Find movement onset (speed above the resting mean + std_multiplier * resting std)
+    and the hand position reaction_delay seconds later, as in CES_preproc.ipynb. Changed from
+    CES: if speed never crosses the threshold, both outputs are NaN (CES silently used the
+    first sample as onset, giving a reaction time of 0).
+
+    Args:
+        hand_traj (nt, 3): hand trajectory from the go cue
+        hand_vel (nt, 3): hand velocity from the go cue
+        resting_vel (nrest, 3): hand velocity at rest before the go cue (e.g. the end of the center hold)
+        std_multiplier (float, optional): onset threshold in resting standard deviations. Default 4.0.
+        reaction_delay (float, optional): time after onset at which heading is taken, in seconds. Default 0.15.
+        samplerate (float, optional): sampling rate, in Hz. Default 1000.
+
+    Returns:
+        tuple: tuple containing:
+            | **heading (3,):** hand position reaction_delay after onset (NaN if no onset)
+            | **reaction_time (float):** go cue to movement onset, in seconds (NaN if no onset)
+    '''
+    speed = np.linalg.norm(hand_vel, axis=1)
+    resting_speed = np.linalg.norm(resting_vel, axis=1)
+    threshold = np.mean(resting_speed) + std_multiplier * np.std(resting_speed)
+
+    above_idx = np.where(speed > threshold)[0]
+    if len(above_idx) == 0:
+        return np.full(3, np.nan), np.nan # no movement onset found
+    onset_idx = above_idx[0]
+    heading_idx = min(onset_idx + int(reaction_delay * samplerate), len(hand_traj) - 1)
+
+    return np.array(hand_traj[heading_idx, :]), onset_idx / samplerate
+
+
+def calc_movement_offset(hand_traj, hand_vel, resting_vel, reaction_time, std_multiplier=4.0, samplerate=1000):
+    '''
+    Find movement offset: the first sample at or after the hand's farthest point from its
+    start (after movement onset) where speed is below the resting threshold (resting mean +
+    std_multiplier * resting std, the same threshold as movement onset in calc_reach_heading).
+    Searching from the farthest point means a pause partway through the reach doesn't end it,
+    and a return toward the start is never included.
+
+    Note: slow outward drift after the hand stops moves the farthest point, and so the offset,
+    later. Not yet checked (to check on the first real subjects).
+
+    Args:
+        hand_traj (nt, 3): hand trajectory from the go cue
+        hand_vel (nt, 3): hand velocity from the go cue
+        resting_vel (nrest, 3): hand velocity at rest before the go cue (e.g. the end of the center hold)
+        reaction_time (float): go cue to movement onset, in seconds, as returned by
+            calc_reach_heading. NaN if no onset was found.
+        std_multiplier (float, optional): threshold in resting standard deviations. Default 4.0.
+        samplerate (float, optional): sampling rate, in Hz. Default 1000.
+
+    Returns:
+        float: go cue to movement offset, in seconds (NaN if there is no onset, or if speed
+        never falls below the threshold after the farthest point)
+    '''
+    if np.isnan(reaction_time):
+        return np.nan # no movement onset
+    speed = np.linalg.norm(hand_vel, axis=1)
+    resting_speed = np.linalg.norm(resting_vel, axis=1)
+    threshold = np.mean(resting_speed) + std_multiplier * np.std(resting_speed)
+
+    onset_idx = min(int(round(reaction_time * samplerate)), len(hand_traj) - 1)
+    distance = np.linalg.norm(hand_traj[onset_idx:] - hand_traj[0], axis=1)
+    farthest_idx = onset_idx + np.argmax(distance)
+
+    below_idx = np.where(speed[farthest_idx:] < threshold)[0]
+    if len(below_idx) == 0:
+        return np.nan # still moving at the end of the trajectory
+    return (farthest_idx + below_idx[0]) / samplerate
+
+
+def get_onset_to_offset_trajectories(hand_traj, reaction_time, movement_offset_time, samplerate=1000):
+    '''
+    Keep each reach from movement onset to movement offset: ideally a single smooth reach from
+    the start of motion to where the participant stops, at the place they think the target is.
+    The last sample is then a meaningful endpoint (e.g. for fit_PCA_plane), unlike the last
+    sample of a fixed window, which can fall anywhere along a return or drift after the stop.
+    Trials with no movement onset are left out; a trial with no movement offset keeps everything
+    after its onset. Replaces get_blind_reaches (ported from CES_subject.ipynb), which kept every
+    sample faster than a fraction of peak speed, so it split reaches at slow stretches and kept
+    movement after the stop.
+
+    Args:
+        hand_traj (list of (nt, 3) arrays): hand trajectory of each trial, from the go cue
+        reaction_time (ntr,): go cue to movement onset of each trial, in seconds, as returned by
+            calc_reach_heading. NaN if no onset was found.
+        movement_offset_time (ntr,): go cue to movement offset of each trial, in seconds, as
+            returned by calc_movement_offset. NaN if no offset was found.
+        samplerate (float, optional): sampling rate of hand_traj, in Hz. Default 1000.
+
+    Returns:
+        tuple: tuple containing:
+            | **reaches (list of (n, 3) arrays):** onset to offset (inclusive) of each trial with an onset
+            | **kept (nkept,):** positions in hand_traj of those trials, e.g. to select their target indices
+    '''
+    reaches, kept = [], []
+    for i, (traj, rt, offset) in enumerate(zip(hand_traj, reaction_time, movement_offset_time)):
+        if np.isnan(rt):
+            continue # no movement onset: no reach to keep
+        start = int(round(rt * samplerate))
+        end = len(traj) if np.isnan(offset) else int(round(offset * samplerate)) + 1
+        reaches.append(np.asarray(traj)[start:end])
+        kept.append(i)
+    return reaches, np.array(kept, dtype=int)
+
+
+def tabulate_blind_reaches(preproc_dir, subject, te_id, date, samplerate=1000, low_cut=12, buttord=2,
+                           resting_window=0.15, std_multiplier=4.0):
+    '''
+    Tabulate the reaches of one preprocessed zero-feedback (blind) center-out entry: filtered
+    hand position from go cue to trial end, centered on its first sample, with each trial's
+    movement onset (calc_reach_heading) and offset (calc_movement_offset). The onset threshold
+    comes from hand speed over the last resting_window seconds before the go cue, filtered over
+    the whole center hold. Pass the outputs to get_onset_to_offset_trajectories to keep each
+    reach from onset to offset (e.g. to fit a plane to its endpoints). Used on the rig
+    (DPS_experiment.ipynb, to design planes) and in DPS_preproc.ipynb (to recompute those
+    designs), so both trim reaches the same way.
+
+    Args:
+        preproc_dir (str): directory containing preprocessed data
+        subject (str): subject name
+        te_id (int): te_id of the entry
+        date (datetime.date): date of the entry
+        samplerate (float, optional): sampling rate, in Hz. Default 1000.
+        low_cut (float, optional): low-pass cutoff, in Hz. Default 12.
+        buttord (int, optional): Butterworth filter order. Default 2.
+        resting_window (float, optional): length of the resting baseline before the go cue, in
+            seconds. Default 0.15.
+        std_multiplier (float, optional): onset and offset threshold in resting standard
+            deviations. Default 4.0.
+
+    Returns:
+        tuple: tuple containing:
+            | **trajectories (list of (nt, 3) arrays):** untrimmed hand position of each trial with a go cue
+            | **target_idx (ntr,):** target index of each trial
+            | **reaction_time (ntr,):** go cue to movement onset, in seconds (NaN if no onset)
+            | **movement_offset_time (ntr,):** go cue to movement offset, in seconds (NaN if no offset)
+    '''
+    df = aopy.data.tabulate_behavior_data_center_out(preproc_dir, [subject], [te_id], [date], metadata=[])
+    df = df[df['go_cue_time'].notna()]
+    kinematics_kwargs = dict(samplerate=samplerate, datatype='user_world', filter_kinematics=True,
+                             low_cut=low_cut, buttord=buttord)
+    trajectories = aopy.data.bmi3d.tabulate_kinematic_data(
+        preproc_dir, df['subject'], df['te_id'], df['date'], df['go_cue_time'], df['trial_end_time'],
+        **kinematics_kwargs)
+    velocities = aopy.data.bmi3d.tabulate_kinematic_data(
+        preproc_dir, df['subject'], df['te_id'], df['date'], df['go_cue_time'], df['trial_end_time'],
+        deriv=1, **kinematics_kwargs)
+    hold_velocities = aopy.data.bmi3d.tabulate_kinematic_data(
+        preproc_dir, df['subject'], df['te_id'], df['date'], df['hold_start_time'], df['go_cue_time'],
+        deriv=1, **kinematics_kwargs)
+
+    trajectories = [traj - traj[0] for traj in trajectories] # center on the go cue position
+    n_resting = int(round(resting_window * samplerate))
+    reaction_time = np.full(len(df), np.nan)
+    movement_offset_time = np.full(len(df), np.nan)
+    for i, (traj, vel, hold_vel) in enumerate(zip(trajectories, velocities, hold_velocities)):
+        resting_vel = hold_vel[-n_resting:] # last resting_window s before the go cue
+        _, reaction_time[i] = calc_reach_heading(traj, vel, resting_vel, std_multiplier=std_multiplier,
+                                                 samplerate=samplerate)
+        movement_offset_time[i] = calc_movement_offset(traj, vel, resting_vel, reaction_time[i],
+                                                       std_multiplier=std_multiplier, samplerate=samplerate)
+
+    return list(trajectories), df['target_idx'].to_numpy(), reaction_time, movement_offset_time
 
 
 # ===========================================================================
