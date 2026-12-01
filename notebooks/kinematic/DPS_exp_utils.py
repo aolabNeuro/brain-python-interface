@@ -34,7 +34,8 @@ _S_DESIGN_TO_BMI3D = np.array([[1., 0., 0.], [0., 0., 1.], [0., 1., 0.]])
 # Plotting functions
 # ===========================================================================
 
-# NOTE: not yet pushed to aopy. Local version of aopy.visualization.plot_plane (same name and
+# Fix of function on aopy
+# Local version of aopy.visualization.plot_plane (same name and
 # behavior for the arguments aopy has) that adds a bounds argument (clips the surface and sets
 # the axis limits) and, for plane equations, solves for whichever axis has the largest normal
 # component so near-vertical planes don't blow up. Same as plot_plane in DPS_exp_utils.py.
@@ -110,7 +111,8 @@ def plot_plane(plane, gain=1.0, color='grey', alpha=0.15, resolution=100,
 
     return ax
 
-# NOTE: not yet pushed to aopy. Local version of aopy.visualization.color_targets (same name)
+# Fix of function on aopy
+# Local version of aopy.visualization.color_targets (same name)
 # that draws each target as a flat disk in 3D, with alpha and a transform_matrix to orient the
 # disks (aopy's draws spheres in 3D and has no transform). Same as color_targets in
 # CES_subject.ipynb and DPS_exp_utils.py.
@@ -153,7 +155,8 @@ def color_targets(target_locations, target_idx, colors, target_radius, alpha=1, 
 
     ax.set_box_aspect([1, 1, 1])
 
-# NOTE: not yet pushed to aopy. Local version of aopy.visualization.plot_circles (same name)
+# Fix of function on aopy
+# Local version of aopy.visualization.plot_circles (same name)
 # that draws flat disks in 3D, oriented by transform_matrix (aopy's draws spheres in 3D or
 # circles in 2D). Same as plot_circles in CES_subject.ipynb and DPS_exp_utils.py.
 def plot_circles(circle_positions, circle_radius, circle_color='b', transform_matrix=None, bounds=None, alpha=1, ax=None, **kwargs):
@@ -826,7 +829,8 @@ def alt_axis_plane(display, targets, target_idx, hand_traj, rotation_deg=60):
 # Mapping check (identical to DPS_utils.py)
 # ===========================================================================
 
-# NOTE: not yet pushed to aopy. Local version of aopy.postproc.bmi3d.get_world_to_screen_mapping
+# Fix of function on aopy
+# Local version of aopy.postproc.bmi3d.get_world_to_screen_mapping
 # (same name, signature, and output convention) that composes the perturbation rotations in
 # the order BMI3D applies them.
 def get_world_to_screen_mapping(exp_rotation='none', x_rot=0, y_rot=0, z_rot=0, exp_gain=1, baseline_rotation='none'):
