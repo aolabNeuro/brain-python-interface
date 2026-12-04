@@ -19,6 +19,18 @@ from traits.trait_types import self
 from riglib.ecube import MultiSource, map_channels_for_multisource
 from riglib.source import MultiChanDataSource
 
+def _unwrap_index(value):
+    '''
+    Target indices arrive as JSON, so a numpy index array becomes a list. Generators such as
+    centerout_2D yield indices shaped (n, 1), which turns each index into a one-element list.
+    Unwrap those back to a plain int so they can be used as dict keys and compared with numbers.
+    '''
+    if isinstance(value, (list, tuple)) and len(value) == 1:
+        value = value[0]
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return value
+
 class OnlineDataWorker(threading.Thread):
     '''
     Worker process to receive data from BMI3D via ZMQ.
@@ -110,6 +122,10 @@ class AnalysisWorker(mp.Process):
         while True:
             try:
                 key, values = self.data_queue.get(timeout=0.) # continue if no data
+                if key == 'sync_event' and len(values) == 2:
+                    values = [values[0], _unwrap_index(values[1])]
+                elif key == 'target_location' and len(values) == 2:
+                    values = [_unwrap_index(values[0]), values[1]]
                 self.handle_data(key, values)
             except queue.Empty:
                 break
