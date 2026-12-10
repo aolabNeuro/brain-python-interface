@@ -425,7 +425,7 @@ def get_onset_to_offset_trajectories(hand_traj, reaction_time, movement_offset_t
 
 
 def tabulate_blind_reaches(preproc_dir, subject, te_id, date, samplerate=1000, low_cut=12, buttord=2,
-                           resting_window=0.15, std_multiplier=4.0):
+                           resting_window=0.2, onset_std_multiplier=5.0, offset_std_multiplier=5.0):
     '''
     Tabulate the reaches of one preprocessed zero-feedback (blind) center-out entry: filtered
     hand position from go cue to trial end, centered on its first sample, with each trial's
@@ -445,9 +445,11 @@ def tabulate_blind_reaches(preproc_dir, subject, te_id, date, samplerate=1000, l
         low_cut (float, optional): low-pass cutoff, in Hz. Default 12.
         buttord (int, optional): Butterworth filter order. Default 2.
         resting_window (float, optional): length of the resting baseline before the go cue, in
-            seconds. Default 0.15.
-        std_multiplier (float, optional): onset and offset threshold in resting standard
-            deviations. Default 4.0.
+            seconds. Default 0.2.
+        onset_std_multiplier (float, optional): movement-onset threshold in resting standard
+            deviations. Default 5.0.
+        offset_std_multiplier (float, optional): movement-offset threshold in resting standard
+            deviations. Default 5.0.
 
     Returns:
         tuple: tuple containing:
@@ -476,10 +478,10 @@ def tabulate_blind_reaches(preproc_dir, subject, te_id, date, samplerate=1000, l
     movement_offset_time = np.full(len(df), np.nan)
     for i, (traj, vel, hold_vel) in enumerate(zip(trajectories, velocities, hold_velocities)):
         resting_vel = hold_vel[-n_resting:] # last resting_window s before the go cue
-        _, reaction_time[i] = calc_reach_heading(traj, vel, resting_vel, std_multiplier=std_multiplier,
+        _, reaction_time[i] = calc_reach_heading(traj, vel, resting_vel, std_multiplier=onset_std_multiplier,
                                                  samplerate=samplerate)
         movement_offset_time[i] = calc_movement_offset(traj, vel, resting_vel, reaction_time[i],
-                                                       std_multiplier=std_multiplier, samplerate=samplerate)
+                                                       std_multiplier=offset_std_multiplier, samplerate=samplerate)
 
     return list(trajectories), df['target_idx'].to_numpy(), reaction_time, movement_offset_time
 
