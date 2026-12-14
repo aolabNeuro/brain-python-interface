@@ -640,6 +640,13 @@ class ScreenTargetTracking(TargetTracking, Window):
         # Move target and trajectory to next frame so it appears to be moving
         self.update_frame()
 
+    def get_ramp_code(self):
+        '''
+        Ramp phase of the frame currently on screen (0 = trajectory, 1 = ramp up, 2 = ramp down)
+        '''
+        idx = min(max(self.frame_index, 0), self.trajectory_length - 1)
+        return self.ramp_counter[idx]
+
     #### TEST FUNCTIONS ####
     def _test_enter_target(self, time_in_state):
         '''
@@ -707,8 +714,7 @@ class ScreenTargetTracking(TargetTracking, Window):
     def _start_tracking_in_ramp(self):
         super()._start_tracking_in_ramp()
         self.setup_start_tracking_in()
-        # print('START TRACKING IN RAMP', self.ramp_counter[self.frame_index-1])
-        self.sync_event('CURSOR_ENTER_TARGET', self.ramp_counter[self.frame_index-1])
+        self.sync_event('CURSOR_ENTER_TARGET', self.get_ramp_code())
 
     def _while_tracking_in_ramp(self):
         super()._while_tracking_in_ramp()
@@ -727,8 +733,7 @@ class ScreenTargetTracking(TargetTracking, Window):
     def _start_tracking_out_ramp(self):
         super()._start_tracking_out_ramp()
         self.setup_start_tracking_out()
-        # print('START TRACKING OUT RAMP', self.ramp_counter[self.frame_index-1])
-        self.sync_event('CURSOR_LEAVE_TARGET', self.ramp_counter[self.frame_index-1])
+        self.sync_event('CURSOR_LEAVE_TARGET', self.get_ramp_code())
 
     def _while_tracking_out_ramp(self):
         super()._while_tracking_out_ramp()
