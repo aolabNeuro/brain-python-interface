@@ -2,7 +2,7 @@ import setuptools
 
 setuptools.setup(
     name="aolab-bmi3d",
-    version="1.2.5",
+    version="1.2.6",
     author="Lots of people",
     description="electrophysiology experimental rig library",
     packages=setuptools.find_packages(),
@@ -16,12 +16,12 @@ setuptools.setup(
         "celery",
         "jinja2",
         "scipy",
-        "numpy==1.26",
+        "numpy==1.26.4",
         "traits",
         "pandas",
         "patsy",
         "statsmodels",
-        "pygame==2.5.0",
+        "pygame==2.6.1",
         "PyOpenGL",
         "pylibftdi",
         "sphinx",
