@@ -2101,6 +2101,528 @@ class EyeHandSequenceCapture(EyeConstrainedTargetCapture):
                 h5file.root.task.attrs['eye_coeff_stack'] = np.array(self.eye_coeff_stack)
                 h5file.close()
 
+class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
+    '''
+    Subjects have to gaze at or reach to a target, responding to the effector cue shown in a each trial
+    '''
+
+    exclude_parent_traits = ['delay_time', 'rand_delay','prob_catch_trials','short_delay_catch_trials']
+
+    rand_delay = traits.Tuple((0.4, 0.7), desc="Delay interval")
+    fixation_time = traits.Float(.3, desc="fixation duration during which subjects have to keep fixating the target")
+    hold_time = traits.Float(.3, desc="hold duration during which subjects have to hold the second target in sequence trials")
+
+    fixation_time = traits.Float(.3, desc="fixation duration during which subjects have to keep fixating the first eye target")
+    fixation_radius = traits.Float(2.5, desc="Width of the square eye target")
+    fixation_radius_buffer = traits.Float(.5, desc="additional radius for eye target. fixation_radius (width) + buffer determines the break of fixation")
+    fixation_penalty_time = traits.Float(1, desc="Length of penalty time for fixation break")
+    hold_time = traits.Float(.2, desc="Length of hold required at targets before next target appears")
+    hold_penalty_time = traits.Float(1, desc="Length of penalty time for target hold error")
+    delay_penalty_time = traits.Float(1, desc="Length of penalty time for delay error")
+    timeout_time = traits.Float(10, desc="Time allowed to go between targets")
+    timeout_penalty_time = traits.Float(1, desc="Length of penalty time for timeout error")
+    max_attempts = traits.Int(10, desc="The number of attempts of a target chain before skipping to the next one")
+    num_targets_per_attempt = traits.Int(2, desc="Minimum number of target acquisitions to be counted as an attempt")
+
+    target_radius = traits.Float(2, desc="Radius of targets in cm")
+    target_color = traits.OptionsList("yellow", *target_colors, desc="Color of the target", bmi3d_input_options=list(target_colors.keys()))
+    plant_hide_rate = traits.Float(0.0, desc='If the plant is visible, specifies a percentage of trials where it will be hidden')
+    plant_type = traits.OptionsList(*plantlist, bmi3d_input_options=list(plantlist.keys()))
+    plant_visible = traits.Bool(True, desc='Specifies whether entire plant is displayed or just endpoint')
+    cursor_radius = traits.Float(.5, desc='Radius of cursor in cm')
+    cursor_color = traits.OptionsList("dark_purple", *target_colors, desc='Color of cursor endpoint', bmi3d_input_options=list(target_colors.keys()))
+    cursor_bounds = traits.Tuple((-10., 10., -10., 10., -10., 10.), desc='(x min, x max, y min, y max, z min, z max)')
+    starting_pos = traits.Tuple((5., 0., 5.), desc='Where to initialize the cursor') 
+
+    fixation_target_color = traits.OptionsList("fixation_color", *target_colors, desc="Color of the eye target under fixation state", bmi3d_input_options=list(target_colors.keys()))
+    eye_target_color = traits.OptionsList("eye_color", *target_colors, desc="Color of the eye target", bmi3d_input_options=list(target_colors.keys()))
+    limit2d = traits.Bool(True, desc="Limit cursor movement to 2D")
+    hidden_traits = ['eye_target_color', 'fixation_target_color','cursor_color', \
+                     'target_color', 'cursor_bounds', 'cursor_radius', 'plant_hide_rate', 'starting_pos']
+
+    status = dict(
+        wait = dict(start_trial="target", start_pause="pause"),
+        target_eye_hand = dict(timeout="timeout_penalty", look_reach_target='fixation_hold', start_pause="pause"),
+        target_eye = dict(timeout="timeout_penalty", leave_target="hold_penalty", look_target="fixation_hold", start_pause="pause"),
+        fixation_hold = dict(fixation_hold_complete="delay", leave_target="hold_penalty",  fixation_break="fixation_penalty", start_pause="pause"),
+        delay = dict(delay_complete="targ_transition", leave_target="delay_penalty", fixation_break="fixation_penalty", start_pause="pause"),
+        targ_transition = dict(trial_complete="reward", trial_abort="wait",\
+                               targ_transition_eye="target_eye", targ_transition_eye_hand="target_eye_hand", start_pause="pause"),
+        timeout_penalty = dict(timeout_penalty_end="wait", start_pause="pause", end_state=True),
+        hold_penalty = dict(hold_penalty_end="wait", start_pause="pause", end_state=True),
+        delay_penalty = dict(delay_penalty_end="wait", start_pause="pause", end_state=True),
+        fixation_penalty = dict(fixation_penalty_end="wait", start_pause="pause", end_state=True),
+        reward = dict(reward_end="wait", start_pause="pause", stoppable=False, end_state=True),
+        pause = dict(end_pause="wait", end_state=True),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        # Initialize the plant
+        if not hasattr(self, 'plant'):
+            self.plant = plantlist[self.plant_type]
+        self.plant.set_bounds(np.array(self.cursor_bounds))
+        self.plant.set_color(target_colors[self.cursor_color])
+        self.plant.set_cursor_radius(self.cursor_radius)
+        self.plant_vis_prev = True
+        self.cursor_vis_prev = True
+
+        # Add graphics models for the plant and targets to the window
+        if hasattr(self.plant, 'graphics_models'):
+            for model in self.plant.graphics_models:
+                self.add_model(model)
+
+        # Instantiate the targets
+        instantiate_targets = kwargs.pop('instantiate_targets', True)
+        if instantiate_targets:
+
+            # Target 1 and 2 are for saccade. Target 3 and target 4 are for hand
+            target1 = VirtualRectangularTarget(target_width=self.fixation_radius, target_height=self.fixation_radius/2, target_color=target_colors[self.eye_target_color])
+            target2 = VirtualRectangularTarget(target_width=self.fixation_radius, target_height=self.fixation_radius/2, target_color=target_colors[self.eye_target_color])
+            target3 = VirtualCircularTarget(target_radius=self.target_radius, target_color=target_colors[self.target_color])
+            target4 = VirtualCircularTarget(target_radius=self.target_radius, target_color=target_colors[self.target_color])
+
+            self.targets_eye = [target1, target2]
+            self.targets_hand = [target3, target4]
+
+            self.offset_cube = np.array([0,10,self.fixation_radius/2]) # To center the cube target
+        self.target_location = np.array(self.starting_pos).copy()
+
+        # Declare any plant attributes which must be saved to the HDF file at the _cycle rate
+        for attr in self.plant.hdf_attrs:
+            self.add_dtype(*attr)      
+
+    def init(self):
+        self.trial_dtype = np.dtype([('trial', 'u4'), ('index', 'u4'), ('eff_index', 'u4'), ('delay_period', 'f8', (1,)), ('target', 'f8', (3,))])
+        self.add_dtype('trial', 'u4', (1,))
+        self.add_dtype('plant_visible', '?', (1,))
+        self.penalty_index = 0
+        self.pause_index = 0
+        self.total_pause_time = 0
+        self.current_pause_time = 0
+        self.eff_indices = 0
+        super().init()
+        self.plant.set_endpoint_pos(np.array(self.starting_pos))
+
+    def _cycle(self):
+        self.move_effector()
+
+        ## Run graphics commands to show/hide the plant if the visibility has changed
+        self.update_plant_visibility()
+        self.task_data['plant_visible'] = self.plant_visible
+
+        ## Save plant status to HDF file
+        plant_data = self.plant.get_data_to_save()
+        for key in plant_data:
+            self.task_data[key] = plant_data[key]
+
+        # Update the trial index
+        self.task_data['trial'] = self.calc_trial_num()
+
+        super()._cycle()
+
+    def move_effector(self, *args, **kwargs):
+        '''Move the end effector, if a robot or similar is being controlled'''
+        pass
+
+    def run(self):
+        '''
+        See experiment.Experiment.run for documentation.
+        '''
+        # Fire up the plant. For virtual/simulation plants, this does little/nothing.
+        self.plant.start()
+        
+        # Include some cleanup in case the parent class has errors
+        try:
+            super().run()
+        finally:
+            self.plant.stop()
+
+    def update_plant_visibility(self):
+        ''' Update plant visibility'''
+        if self.plant_visible != self.plant_vis_prev:
+            self.plant_vis_prev = self.plant_visible
+            self.plant.set_visibility(self.plant_visible)
+
+    def _increment_tries(self):
+        if self.target_index >= self.num_targets_per_attempt-1:
+            self.tries += 1 # only count errors if the minimum number of targets have been acquired
+        self.target_index = -1
+
+        if self.tries < self.max_attempts: 
+            self.trial_record['trial'] += 1
+            for i in range(len(self.gen_indices)):
+                self.trial_record['index'] = self.gen_indices[i]
+                self.trial_record['target'] = self.targs[i]
+                self.sinks.send("trials", self.trial_record)
+
+    def _parse_next_trial(self):
+        '''Check that the generator has the required data'''
+        # 2 target positions for hand and eye. The first and second target index is for eye, and the third one is for hand
+        self.gen_indices, self.eff_indices, self.targs = self.next_trial 
+
+        # Update the data sinks with trial information
+        self.trial_record['trial'] = self.calc_trial_num()
+
+        for i in range(len(self.gen_indices)):
+            self.trial_record['index'] = self.gen_indices[i]
+            self.trial_record['target'] = self.targs[i]
+            self.trial_record['delay_period'] = self.delay_time
+            self.trial_record['eff_index'] = self.eff_indices
+            self.sinks.send("trials", self.trial_record)
+
+    def update_report_stats(self):
+        '''
+        see experiment.Experiment.update_report_stats for docs
+        '''
+        super().update_report_stats()
+        self.reportstats['Trial #'] = self.calc_trial_num()
+        self.reportstats['Reward/min'] = np.round(self.calc_events_per_min('reward', 120.), decimals=2)
+        self.reportstats['Total pause time'] = self._time_to_string(self.total_pause_time)
+        self.reportstats['Current pause time'] = self._time_to_string(self.current_pause_time)
+        self.reportstats['Eye/Hand'] = 'hand' if self.eff_indices == 0 else 'eye'
+
+    def _start_wait(self):
+        self.chain_length = len(self.targets_hand)
+        self.plant.cursor.attach()
+        
+        if self.calc_trial_num() == 0:
+
+            # Instantiate the targets here so they don't show up in any states that might come before "wait"
+            for target in self.targets_eye:
+                for model in target.graphics_models:
+                    self.add_model(model)
+                    target.hide()
+
+            for target in self.targets_hand:
+                for model in target.graphics_models:
+                    self.add_model(model)
+                    target.hide()
+
+        if self.tries == 0: # Update delay_time only in the first attempt
+            s, e = self.rand_delay
+            self.delay_time = random.random()*(e-s) + s
+
+        if self.penalty_index == 0 and self.pause_index == 0: # doesn't call parent method when the state comes from the penalty or pause state
+            # Call parent method to draw the next target capture sequence from the generator
+            super()._start_wait()
+            self.tries = 0 # number of times this sequence of targets has been attempted
+
+        if self.tries==self.max_attempts: # The task goes to the next target after the number of reattempting is max attempts 
+            super()._start_wait()
+            self.tries = 0 # number of times this sequence of targets has been attempted
+
+        # index of current target presented to subject
+        self.target_index = -1
+
+        # Set index to 0 because the state may come from the penalty or pause state,
+        self.penalty_index = 0
+        self.pause_index = 0
+
+        if self.eff_indices == 0:
+            self.is_eye_hand_trials = True
+            self.is_eye_trials = False
+        else:
+            self.is_eye_hand_trials = False
+            self.is_eye_trials = True           
+            
+    def _start_target_eye_hand(self):
+        self.target_index += 1
+        if self.target_index == 0:
+            target_hand = self.targets_hand[self.target_index]
+            target_eye = self.targets_eye[self.target_index]
+            target_hand.move_to_position(self.targs[self.target_index])
+            target_eye.move_to_position(self.targs[self.target_index] - self.offset_cube)
+            target_hand.show()
+            target_eye.show()
+            self.sync_event('TARGET_ON', self.gen_indices[self.target_index]) # both hand and eye targets are on  
+
+    def _while_target_eye_hand(self):
+        eye_pos = self.calibrated_eye_pos
+        eye_d = np.linalg.norm(eye_pos - self.targs[self.target_index,[0,2]])
+        
+        if eye_d <= self.fixation_radius + self.fixation_radius_buffer:
+            self.targets[self.target_index].cube.color = target_colors[self.fixation_target_color] # change target color in fixation state
+        else:
+            self.targets[self.target_index].cube.color = target_colors[self.eye_target_color]
+
+    def _start_target_eye(self):
+        self.target_index += 1
+
+    def _while_target_eye(self):
+        eye_pos = self.calibrated_eye_pos
+        eye_d = np.linalg.norm(eye_pos - self.targs[self.target_index,[0,2]])
+        
+        if eye_d <= self.fixation_radius + self.fixation_radius_buffer:
+            self.targets[self.target_index].cube.color = target_colors[self.fixation_target_color] # change target color in fixation state
+        else:
+            self.targets[self.target_index].cube.color = target_colors[self.eye_target_color]
+
+    def _start_fixation_hold(self):
+        self.targets[self.target_index].cube.color = target_colors[self.fixation_target_color] # change target color in fixation state
+        self.sync_event('CURSOR_ENTER_TARGET', self.gen_indices[self.target_index])
+        
+    def _start_delay(self):
+        # Make next target visible unless this is the final target in the trial
+        next_idx = (self.target_index + 1)
+        if next_idx < self.chain_length:
+            if self.is_eye_hand_trials: # Move both hand and eye targets
+                target_hand = self.targets_hand[next_idx]
+                target_eye = self.targets_eye[next_idx]
+                target_hand.move_to_position(self.targs[next_idx])
+                target_eye.move_to_position(self.targs[next_idx])
+                target_hand.show()
+                target_eye.show()
+            else: # Move only and eye target and keep the hand target the same position
+                target_eye = self.targets_eye[next_idx]
+                target_eye.move_to_position(self.targs[next_idx])
+                target_eye.show()                
+
+            self.sync_event('TARGET_ON', self.gen_indices[next_idx])
+
+    def _start_targ_transition(self):
+        if self.target_index + 1 < self.chain_length:
+
+            if self.is_eye_hand_trials:
+                self.targets_hand[self.target_index].hide()
+                self.targets_eye[self.target_index].hide()
+            else:
+                self.targets_eye[self.target_index].hide()
+            
+            self.sync_event('TARGET_OFF', self.gen_indices[self.target_index])
+
+    def _start_timeout_penalty(self):
+        self._increment_tries()
+        self.penalty_index = 1
+        self.sync_event('TIMEOUT_PENALTY')
+
+        # Hide targets
+        for a,b in zip(self.targets_eye, self.targets_hand):
+            a.hide()
+            a.reset()
+            b.hide()
+            b.reset()  
+
+    def _end_timeout_penalty(self):
+        self.sync_event('TRIAL_END')
+
+    def _start_hold_penalty(self):
+        self._increment_tries()
+        self.penalty_index = 1
+        self.sync_event('HOLD_PENALTY')
+
+        # Hide targets
+        for a,b in zip(self.targets_eye, self.targets_hand):
+            a.hide()
+            a.reset()
+            b.hide()
+            b.reset()  
+
+    def _end_hold_penalty(self):
+        self.sync_event('TRIAL_END')
+
+    def _start_delay_penalty(self):
+        self._increment_tries()
+        self.penalty_index = 1        
+        self.sync_event('DELAY_PENALTY') 
+
+        # Hide targets
+        for a,b in zip(self.targets_eye, self.targets_hand):
+            a.hide()
+            a.reset()
+            b.hide()
+            b.reset()  
+
+    def _end_delay_penalty(self):
+        self.sync_event('TRIAL_END')
+
+    def _start_fixation_penalty(self):
+        self._increment_tries()
+        self.penalty_index = 1
+        self.sync_event('FIXATION_PENALTY') 
+
+        # Hide targets
+        for a,b in zip(self.targets_eye, self.targets_hand):
+            a.hide()
+            a.reset()
+            b.hide()
+            b.reset()  
+
+    def _end_fixation_penalty(self):
+        self.sync_event('TRIAL_END')  
+
+    def _start_reward(self):
+        self.targets_hand[self.target_index].cue_trial_end_success()
+        self.sync_event('REWARD')
+
+    def _end_reward(self):
+        self.sync_event('TRIAL_END')
+
+        # Hide targets
+        for a,b in zip(self.targets_eye, self.targets_hand):
+            a.hide()
+            a.reset()
+            b.hide()
+            b.reset()   
+
+    def _start_pause(self):
+        self.pause_index = 1
+        self.sync_event('PAUSE_START')
+
+        self.pause_start_time = self.get_time()
+        self.total_pause_time_old = self.total_pause_time
+
+        # Hide targets
+        for a,b in zip(self.targets_eye, self.targets_hand):
+            a.hide()
+            a.reset()
+            b.hide()
+            b.reset()    
+
+    def _while_pause(self):
+        self.current_pause_time = self.get_time() - self.pause_start_time
+        self.total_pause_time = self.total_pause_time_old + self.current_pause_time
+
+    def _end_pause(self):
+        self.sync_event('PAUSE_END')
+        self.current_pause_time = 0
+
+    def _test_start_trial(self, time_in_state):
+        return True
+    
+    def _test_look_reach_target(self,ts):
+        '''
+        Check whether eye positions and hand cursor are within the target radius
+        ''' 
+        eye_pos = self.calibrated_eye_pos
+        eye_d = np.linalg.norm(eye_pos - self.targs[self.target_index,[0,2]])
+        cursor_pos = self.plant.get_endpoint_pos()
+        hand_d = np.linalg.norm(cursor_pos - self.targs[self.target_index])
+        
+        return (eye_d <= self.fixation_radius + self.fixation_radius_buffer) and (hand_d <= self.target_radius - self.cursor_radius)
+    
+    def _test_look_target(self, ts):
+        '''
+        Check whether eye position is within the target radius. Cursor must be within the first hand target.
+        ''' 
+        eye_pos = self.calibrated_eye_pos
+        eye_d = np.linalg.norm(eye_pos - self.targs[self.target_index,[0,2]])
+        cursor_pos = self.plant.get_endpoint_pos()
+        hand_d = np.linalg.norm(cursor_pos - self.targs[0])
+        
+        return (eye_d <= self.fixation_radius + self.fixation_radius_buffer) and (hand_d <= self.target_radius - self.cursor_radius)
+    
+    def _test_fixation_break(self,ts):
+        '''
+        Triggers the fixation_penalty state when eye positions are outside fixation distance
+        '''
+        # Distance of an eye position from a target position
+        eye_pos = self.calibrated_eye_pos
+        d_eye = np.linalg.norm(eye_pos - self.targs[self.target_index,[0,2]])
+
+        return d_eye > self.fixation_radius + self.fixation_radius_buffer
+    
+    def _test_fixation_hold_complete(self,ts):
+        return ts > self.hold_time
+
+    def _test_leave_target(self, ts):
+        '''
+        return true if cursor moves outside the exit radius
+        '''
+        cursor_pos = self.plant.get_endpoint_pos()
+        if self.is_eye_trials: # hand target doesn't move in eye trials
+            d = np.linalg.norm(cursor_pos - self.targs[0]) 
+        else:
+            d = np.linalg.norm(cursor_pos - self.targs[self.target_index])
+
+        return d > self.target_radius - self.cursor_radius
+
+    def _test_delay_complete(self, ts):
+        '''
+        Test whether the delay period is over. In sequence trials, there are 2 delay period for each eye and hand.
+        In simultaneous trials, there is only 1 delay period.
+        '''
+        return ts > self.delay_time
+
+    def _test_targ_eye(self,ts):
+        return self.target_index == 0 and self.is_eye_trials
+    
+    def _test_targ_eye_hand(self,ts):
+        return self.target_index == 0 and self.is_eye_hand_trials
+
+    def _test_trial_complete(self, time_in_state):
+        return self.target_index == self.chain_length-1
+    
+    def _test_trial_abort(self, time_in_state):
+        return (not self._test_trial_complete(time_in_state)) and (self.tries==self.max_attempts)
+
+    def _test_trial_incomplete(self, time_in_state):
+        return (not self._test_trial_complete(time_in_state)) and (self.tries<self.max_attempts)
+
+    def _test_timeout(self, time_in_state):
+        return time_in_state > self.timeout_time
+    
+    def _test_timeout_penalty_end(self, time_in_state):
+        return time_in_state > self.timeout_penalty_time
+
+    def _test_hold_penalty_end(self, time_in_state):
+        return time_in_state > self.hold_penalty_time
+
+    def _test_delay_penalty_end(self, time_in_state):
+        return time_in_state > self.delay_penalty_time
+
+    def _test_fixation_penalty_end(self,ts):
+        return ts > self.fixation_penalty_time
+    
+    def _test_reward_end(self, time_in_state):
+        return time_in_state > self.reward_time
+
+    def _test_start_pause(self, time_in_state):
+        return self.pause
+
+    def _test_end_pause(self, time_in_state):
+        return not self.pause
+
+    @staticmethod
+    def out_2D_effector(nblocks=100, ntargets=8, neffectors=2, distance=6, origin=(0,0,0)):
+        '''
+        Generates a sequence of 2D (x and z) targets at a given distance from the origin
+        The first half indices are for hand and the second half for eyes.
+        '''
+        rng = np.random.default_rng()
+        for _ in range(nblocks):
+            target_order = np.arange(ntargets*neffectors)
+            rng.shuffle(target_order)
+            effector_order = target_order//ntargets
+            target_order = target_order + 1 # target indices, starting from 1
+
+            for t in range(ntargets*neffectors):
+                idx = target_order[t]
+                idx_eff = effector_order[t]
+                theta = 2*np.pi*(3-idx)/ntargets # put idx 1 at 12 o'clock
+                pos = np.array([
+                    distance*np.cos(theta),
+                    0,
+                    distance*np.sin(theta)
+                ]).T
+                yield [idx], [idx_eff], [pos + origin]
+
+    @staticmethod
+    def centerout_2D_effector(nblocks=100, ntargets=8, distance=6, origin=(0,0,0)):
+        '''
+        Pairs of central targets at the origin and peripheral targets centered around the origin
+        '''
+        gen = ScreenTargetCapture_EffectorSwitching.out_2D_effector(nblocks, ntargets, distance, origin)
+        for _ in range(nblocks*ntargets):
+            idx, idx_eff, pos = next(gen)
+            targs = np.zeros([2, 3]) + origin
+            targs[1,:] = pos[0]
+            indices = np.zeros([2,1])
+            indices[1] = idx
+
+            yield indices, idx_eff, targs
+
 class ScreenTargetCapture_Saccade(ScreenTargetCapture):
     '''
     Center-out saccade task. The controller for the cursor position is eye position.
