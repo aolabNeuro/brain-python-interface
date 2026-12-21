@@ -11,7 +11,8 @@ from .target_graphics import *
 from .target_capture_task import ScreenTargetCapture
 from .target_capture_task_xt import ScreenReachAngle, ScreenReachLine, SequenceCapture, ScreenTargetCapture_ReadySet
 from .target_capture_task_eye import EyeConstrainedTargetCapture, HandConstrainedEyeCapture, EyeConstrainedHandCapture, \
-    EyeHandSequenceCapture, ScreenTargetCapture_Saccade, EyeHandCaptureBlock, EyeHandCaptureBlock_sequence, ScreenTargetCapture_Saccade_withBackgroundTargets
+    EyeHandSequenceCapture, ScreenTargetCapture_Saccade, EyeHandCaptureBlock, EyeHandCaptureBlock_sequence, \
+    ScreenTargetCapture_Saccade_withBackgroundTargets, ScreenTargetCapture_EffectorSwitching
 from .target_tracking_task import ScreenTargetTracking
 from .rotation_matrices import *
 
@@ -253,6 +254,12 @@ class EyeHandConstrainedSequentialReachingTask(ManualControlMixin, EyeHandCaptur
 class EyeHandSequenceTask(ManualControlMixin, EyeHandSequenceCapture):
     '''
     Eye-hand sequence task where the hand go cue and the eye go cue come separately or simultaneously
+    '''
+    pass
+
+class EffectorSwitchingTask(ManualControlMixin, ScreenTargetCapture_EffectorSwitching):
+    '''
+    Saccade and reaching task. Effector changes at each trial
     '''
     pass
 

@@ -2156,6 +2156,10 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
         pause = dict(end_pause="wait", end_state=True),
     )
 
+    sequence_generators = [
+        'out_2D_effector', 'centerout_2D_effector'
+    ]
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
