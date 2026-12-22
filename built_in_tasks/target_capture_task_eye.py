@@ -2110,7 +2110,6 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
 
     rand_delay = traits.Tuple((0.4, 0.7), desc="Delay interval")
     hold_time = traits.Float(.3, desc="hold duration during which subjects have to hold the hand target")
-    fixation_time = traits.Float(.3, desc="fixation duration during which subjects have to keep fixating the eye target")
     fixation_radius = traits.Float(2.5, desc="Width of the square eye target")
     fixation_radius_buffer = traits.Float(.5, desc="additional radius for eye target. fixation_radius (width) + buffer determines the break of fixation")
     reward_time = traits.Float(.2, desc="reward time")
@@ -2152,7 +2151,7 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
         hold_penalty = dict(hold_penalty_end="wait", start_pause="pause", end_state=True),
         delay_penalty = dict(delay_penalty_end="wait", start_pause="pause", end_state=True),
         fixation_penalty = dict(fixation_penalty_end="wait", start_pause="pause", end_state=True),
-        reward = dict(reward_end="wait", start_pause="pause", stoppable=False, end_state=True),
+        reward = dict(reward_end="wait", stoppable=False, end_state=True),
         pause = dict(end_pause="wait", end_state=True),
     )
 
@@ -2292,8 +2291,7 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
     def _start_wait(self):
         self.chain_length = len(self.targets_hand)
         self.plant.cursor.attach()
-        print(self.eff_indices)
-        
+
         if self.calc_trial_num() == 0:
 
             # Instantiate the targets here so they don't show up in any states that might come before "wait"
@@ -2307,18 +2305,12 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
                     self.add_model(model)
                     target.hide()
 
-        if self.tries == 0: # Update delay_time only in the first attempt
+        new_trial = self.penalty_index == 0 and self.pause_index == 0
+        if new_trial or self.tries == self.max_attempts:
             s, e = self.rand_delay
             self.delay_time = random.random()*(e-s) + s
-
-        if self.penalty_index == 0 and self.pause_index == 0: # doesn't call parent method when the state comes from the penalty or pause state
-            # Call parent method to draw the next target capture sequence from the generator
             super()._start_wait()
-            self.tries = 0 # number of times this sequence of targets has been attempted
-
-        if self.tries==self.max_attempts: # The task goes to the next target after the number of reattempting is max attempts 
-            super()._start_wait()
-            self.tries = 0 # number of times this sequence of targets has been attempted
+            self.tries = 0
 
         # index of current target presented to subject
         self.target_index = -1
@@ -2621,8 +2613,7 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
         Pairs of central targets at the origin and peripheral targets centered around the origin
         '''
         gen = ScreenTargetCapture_EffectorSwitching.out_2D_effector(nblocks, ntargets, neffectors, distance, origin)
-        for _ in range(nblocks*ntargets):
-            idx, idx_eff, pos = next(gen)
+        for idx, idx_eff, pos in gen:
             targs = np.zeros([2, 3]) + origin
             targs[1,:] = pos[0]
             indices = np.zeros([2,1])
