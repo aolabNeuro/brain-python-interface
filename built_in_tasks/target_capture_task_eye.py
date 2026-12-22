@@ -2109,20 +2109,20 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
     exclude_parent_traits = ['delay_time', 'rand_delay','prob_catch_trials','short_delay_catch_trials']
 
     rand_delay = traits.Tuple((0.4, 0.7), desc="Delay interval")
-    fixation_time = traits.Float(.3, desc="fixation duration during which subjects have to keep fixating the target")
-    hold_time = traits.Float(.3, desc="hold duration during which subjects have to hold the second target in sequence trials")
-
-    fixation_time = traits.Float(.3, desc="fixation duration during which subjects have to keep fixating the first eye target")
+    hold_time = traits.Float(.3, desc="hold duration during which subjects have to hold the hand target")
+    fixation_time = traits.Float(.3, desc="fixation duration during which subjects have to keep fixating the eye target")
     fixation_radius = traits.Float(2.5, desc="Width of the square eye target")
     fixation_radius_buffer = traits.Float(.5, desc="additional radius for eye target. fixation_radius (width) + buffer determines the break of fixation")
-    fixation_penalty_time = traits.Float(1, desc="Length of penalty time for fixation break")
-    hold_time = traits.Float(.2, desc="Length of hold required at targets before next target appears")
-    hold_penalty_time = traits.Float(1, desc="Length of penalty time for target hold error")
-    delay_penalty_time = traits.Float(1, desc="Length of penalty time for delay error")
-    timeout_time = traits.Float(10, desc="Time allowed to go between targets")
-    timeout_penalty_time = traits.Float(1, desc="Length of penalty time for timeout error")
+    reward_time = traits.Float(.2, desc="reward time")
+
     max_attempts = traits.Int(10, desc="The number of attempts of a target chain before skipping to the next one")
     num_targets_per_attempt = traits.Int(2, desc="Minimum number of target acquisitions to be counted as an attempt")
+    timeout_time = traits.Float(10, desc="Time allowed to go between targets")
+
+    fixation_penalty_time = traits.Float(1, desc="Length of penalty time for fixation break")
+    hold_penalty_time = traits.Float(1, desc="Length of penalty time for target hold error")
+    delay_penalty_time = traits.Float(1, desc="Length of penalty time for delay error")
+    timeout_penalty_time = traits.Float(1, desc="Length of penalty time for timeout error")
 
     target_radius = traits.Float(2, desc="Radius of targets in cm")
     target_color = traits.OptionsList("yellow", *target_colors, desc="Color of the target", bmi3d_input_options=list(target_colors.keys()))
@@ -2141,7 +2141,7 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
                      'target_color', 'cursor_bounds', 'cursor_radius', 'plant_hide_rate', 'starting_pos']
 
     status = dict(
-        wait = dict(start_trial="target", start_pause="pause"),
+        wait = dict(start_trial="target_eye_hand", start_pause="pause"),
         target_eye_hand = dict(timeout="timeout_penalty", look_reach_target='fixation_hold', start_pause="pause"),
         target_eye = dict(timeout="timeout_penalty", leave_target="hold_penalty", look_target="fixation_hold", start_pause="pause"),
         fixation_hold = dict(fixation_hold_complete="delay", leave_target="hold_penalty",  fixation_break="fixation_penalty", start_pause="pause"),
@@ -2206,6 +2206,7 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
         self.total_pause_time = 0
         self.current_pause_time = 0
         self.eff_indices = 0
+        self.tries = 0
         super().init()
         self.plant.set_endpoint_pos(np.array(self.starting_pos))
 
@@ -2264,7 +2265,8 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
     def _parse_next_trial(self):
         '''Check that the generator has the required data'''
         # 2 target positions for hand and eye. The first and second target index is for eye, and the third one is for hand
-        self.gen_indices, self.eff_indices, self.targs = self.next_trial 
+        self.gen_indices, eff, self.targs = self.next_trial 
+        self.eff_indices = int(eff[0])
 
         # Update the data sinks with trial information
         self.trial_record['trial'] = self.calc_trial_num()
@@ -2290,6 +2292,7 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
     def _start_wait(self):
         self.chain_length = len(self.targets_hand)
         self.plant.cursor.attach()
+        print(self.eff_indices)
         
         if self.calc_trial_num() == 0:
 
@@ -2347,9 +2350,9 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
         eye_d = np.linalg.norm(eye_pos - self.targs[self.target_index,[0,2]])
         
         if eye_d <= self.fixation_radius + self.fixation_radius_buffer:
-            self.targets[self.target_index].cube.color = target_colors[self.fixation_target_color] # change target color in fixation state
+            self.targets_eye[self.target_index].cube.color = target_colors[self.fixation_target_color] # change target color in fixation state
         else:
-            self.targets[self.target_index].cube.color = target_colors[self.eye_target_color]
+            self.targets_eye[self.target_index].cube.color = target_colors[self.eye_target_color]
 
     def _start_target_eye(self):
         self.target_index += 1
@@ -2359,12 +2362,12 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
         eye_d = np.linalg.norm(eye_pos - self.targs[self.target_index,[0,2]])
         
         if eye_d <= self.fixation_radius + self.fixation_radius_buffer:
-            self.targets[self.target_index].cube.color = target_colors[self.fixation_target_color] # change target color in fixation state
+            self.targets_eye[self.target_index].cube.color = target_colors[self.fixation_target_color] # change target color in fixation state
         else:
-            self.targets[self.target_index].cube.color = target_colors[self.eye_target_color]
+            self.targets_eye[self.target_index].cube.color = target_colors[self.eye_target_color]
 
     def _start_fixation_hold(self):
-        self.targets[self.target_index].cube.color = target_colors[self.fixation_target_color] # change target color in fixation state
+        self.targets_eye[self.target_index].cube.color = target_colors[self.fixation_target_color] # change target color in fixation state
         self.sync_event('CURSOR_ENTER_TARGET', self.gen_indices[self.target_index])
         
     def _start_delay(self):
@@ -2375,12 +2378,12 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
                 target_hand = self.targets_hand[next_idx]
                 target_eye = self.targets_eye[next_idx]
                 target_hand.move_to_position(self.targs[next_idx])
-                target_eye.move_to_position(self.targs[next_idx])
+                target_eye.move_to_position(self.targs[next_idx] - self.offset_cube)
                 target_hand.show()
                 target_eye.show()
             else: # Move only and eye target and keep the hand target the same position
                 target_eye = self.targets_eye[next_idx]
-                target_eye.move_to_position(self.targs[next_idx])
+                target_eye.move_to_position(self.targs[next_idx] - self.offset_cube)
                 target_eye.show()                
 
             self.sync_event('TARGET_ON', self.gen_indices[next_idx])
@@ -2549,10 +2552,10 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
         '''
         return ts > self.delay_time
 
-    def _test_targ_eye(self,ts):
+    def _test_targ_transition_eye(self,ts):
         return self.target_index == 0 and self.is_eye_trials
     
-    def _test_targ_eye_hand(self,ts):
+    def _test_targ_transition_eye_hand(self,ts):
         return self.target_index == 0 and self.is_eye_hand_trials
 
     def _test_trial_complete(self, time_in_state):
@@ -2613,11 +2616,11 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
                 yield [idx], [idx_eff], [pos + origin]
 
     @staticmethod
-    def centerout_2D_effector(nblocks=100, ntargets=8, distance=6, origin=(0,0,0)):
+    def centerout_2D_effector(nblocks=100, ntargets=8, neffectors=2, distance=6, origin=(0,0,0)):
         '''
         Pairs of central targets at the origin and peripheral targets centered around the origin
         '''
-        gen = ScreenTargetCapture_EffectorSwitching.out_2D_effector(nblocks, ntargets, distance, origin)
+        gen = ScreenTargetCapture_EffectorSwitching.out_2D_effector(nblocks, ntargets, neffectors, distance, origin)
         for _ in range(nblocks*ntargets):
             idx, idx_eff, pos = next(gen)
             targs = np.zeros([2, 3]) + origin
