@@ -2106,21 +2106,21 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
     Subjects have to gaze at or reach to a target, responding to the effector cue shown in a each trial
     '''
 
-    exclude_parent_traits = ['delay_time', 'rand_delay','prob_catch_trials','short_delay_catch_trials']
+    exclude_parent_traits = ['delay_time','prob_catch_trials','short_delay_catch_trials']
 
     rand_delay = traits.Tuple((0.4, 0.7), desc="Delay interval")
-    hold_time = traits.Float(.3, desc="hold duration during which subjects have to hold the hand target")
+    hold_time = traits.Float(.2, desc="hold duration during which subjects have to hold the hand target")
     fixation_radius = traits.Float(2.5, desc="Width of the square eye target")
     fixation_radius_buffer = traits.Float(.5, desc="additional radius for eye target. fixation_radius (width) + buffer determines the break of fixation")
     reward_time = traits.Float(.2, desc="reward time")
 
     max_attempts = traits.Int(10, desc="The number of attempts of a target chain before skipping to the next one")
     num_targets_per_attempt = traits.Int(2, desc="Minimum number of target acquisitions to be counted as an attempt")
-    timeout_time = traits.Float(10, desc="Time allowed to go between targets")
+    timeout_time = traits.Float(999, desc="Time allowed to go between targets")
 
-    fixation_penalty_time = traits.Float(1, desc="Length of penalty time for fixation break")
-    hold_penalty_time = traits.Float(1, desc="Length of penalty time for target hold error")
-    delay_penalty_time = traits.Float(1, desc="Length of penalty time for delay error")
+    fixation_penalty_time = traits.Float(0.5, desc="Length of penalty time for fixation break")
+    hold_penalty_time = traits.Float(0.5, desc="Length of penalty time for target hold error")
+    delay_penalty_time = traits.Float(0.5, desc="Length of penalty time for delay error")
     timeout_penalty_time = traits.Float(1, desc="Length of penalty time for timeout error")
 
     target_radius = traits.Float(2, desc="Radius of targets in cm")
@@ -2152,7 +2152,7 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
         delay_penalty = dict(delay_penalty_end="wait", start_pause="pause", end_state=True),
         fixation_penalty = dict(fixation_penalty_end="wait", start_pause="pause", end_state=True),
         reward = dict(reward_end="wait", stoppable=False, end_state=True),
-        pause = dict(end_pause="wait", end_state=True),
+        pause = dict(end_pause="wait"),
     )
 
     sequence_generators = [
@@ -2452,7 +2452,11 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
         self.sync_event('TRIAL_END')  
 
     def _start_reward(self):
-        self.targets_hand[self.target_index].cue_trial_end_success()
+        self.targets_eye[self.target_index].cue_trial_end_success()
+        if self.is_eye_trials:
+            self.targets_hand[0].cue_trial_end_success()
+        else:
+            self.targets_hand[1].cue_trial_end_success()
         self.sync_event('REWARD')
 
     def _end_reward(self):
@@ -2539,10 +2543,11 @@ class ScreenTargetCapture_EffectorSwitching(Sequence, Window):
 
     def _test_delay_complete(self, ts):
         '''
-        Test whether the delay period is over. In sequence trials, there are 2 delay period for each eye and hand.
-        In simultaneous trials, there is only 1 delay period.
+        Test whether the delay period, when the cursor must stay in place
+        while another target is being presented, is over. There should be 
+        no delay on the last target in a chain.
         '''
-        return ts > self.delay_time
+        return self.target_index + 1 == self.chain_length or ts > self.delay_time
 
     def _test_targ_transition_eye(self,ts):
         return self.target_index == 0 and self.is_eye_trials
